@@ -1,0 +1,66 @@
+name: Build Dozen (UWP)
+ 
+on:
+  workflow_dispatch:
+ 
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Get Mesa and the Vitox patch
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git clone https://github.com/nirally/Vitox
+          git -C Vitox checkout 0bd571857edcba47870ec640d508eeed9bafcd57
+          git clone --depth 1 --branch mesa-26.2.5 https://gitlab.freedesktop.org/mesa/mesa.git
+          git -C mesa apply ../Vitox/mesa/vitox-uwp-mesa-26.2.5.patch
+ 
+      - name: Install build tools
+        run: |
+          pip install meson ninja mako pyyaml packaging
+          choco install winflexbison3 -y
+ 
+      - name: Set up the Microsoft compiler
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+ 
+      - name: Configure
+        working-directory: mesa
+        run: >
+          meson setup build --buildtype=release -Db_vscrt=md
+          -Dvulkan-drivers=microsoft-experimental -Dgallium-drivers=
+          -Dplatforms=windows -Dopengl=false -Dgles1=disabled -Dgles2=disabled
+          -Degl=disabled -Dllvm=disabled -Dvideo-codecs=
+          "-Dc_args=-DVITOX_UWP -DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP"
+          "-Dcpp_args=-DVITOX_UWP -DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP"
+          -Dc_link_args=windowsapp.lib -Dcpp_link_args=windowsapp.lib
+ 
+      - name: Build
+        working-directory: mesa
+        run: meson compile -C build
+ 
+      - name: Collect the DLLs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item mesa/build/src/microsoft/vulkan/vulkan_dzn.dll out
+          $dxil = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10" -Recurse -Filter dxil.dll |
+            Where-Object FullName -match '\\x64\\' | Sort-Object FullName | Select-Object -Last 1
+          if (-not $dxil) { throw "dxil.dll not found in the Windows SDK" }
+          Copy-Item $dxil.FullName out
+ 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dozen-uwp
+          path: out
+ 
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-logs
+          path: mesa/build/meson-logs
+          if-no-files-found: ignore
+ 
