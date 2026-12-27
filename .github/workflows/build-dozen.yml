@@ -36,7 +36,7 @@ jobs:
           -Degl=disabled -Dllvm=disabled -Dvideo-codecs=
           "-Dc_args=-DVITOX_UWP -DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP"
           "-Dcpp_args=-DVITOX_UWP -DWINAPI_FAMILY=WINAPI_FAMILY_PC_APP"
-          -Dc_link_args=windowsapp.lib -Dcpp_link_args=windowsapp.lib
+          "-Dc_link_args=windowsapp.lib" "-Dcpp_link_args=windowsapp.lib"
  
       - name: Build
         working-directory: mesa
