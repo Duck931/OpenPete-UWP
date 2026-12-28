@@ -1,0 +1,155 @@
+name: Build Dozen Probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - name: Set up the Microsoft compiler
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Get the driver from your earlier run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download --repo "${{ github.repository }}" --name dozen-uwp --dir dzn
+
+      - name: Get the Vulkan headers
+        run: git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers vk
+
+      - name: Write the app
+        shell: pwsh
+        run: |
+          @'
+          #include <windows.h>
+          #include <cstdio>
+          #include <vector>
+          #define VK_NO_PROTOTYPES
+          #include <vulkan/vulkan.h>
+          #include <winrt/Windows.Foundation.h>
+          #include <winrt/Windows.ApplicationModel.Core.h>
+          #include <winrt/Windows.ApplicationModel.Activation.h>
+          #include <winrt/Windows.UI.Core.h>
+          #include <winrt/Windows.Storage.h>
+          using namespace winrt;
+          using namespace Windows::ApplicationModel::Core;
+          using namespace Windows::ApplicationModel::Activation;
+          using namespace Windows::UI::Core;
+
+          static FILE* out;
+          #define LOG(...) do { fprintf(out, __VA_ARGS__); fputc('\n', out); fflush(out); } while (0)
+
+          static void Probe() {
+              HMODULE dll = LoadPackagedLibrary(L"vulkan_dzn.dll", 0);
+              if (!dll) { LOG("Driver load failed, error %lu", GetLastError()); return; }
+              auto gipa = (PFN_vkGetInstanceProcAddr)GetProcAddress(dll, "vk_icdGetInstanceProcAddr");
+              if (!gipa) { LOG("No ICD entry point"); return; }
+              auto createInstance = (PFN_vkCreateInstance)gipa(nullptr, "vkCreateInstance");
+              VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+              app.apiVersion = VK_API_VERSION_1_2;
+              VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+              ci.pApplicationInfo = &app;
+              VkInstance inst{};
+              VkResult r = createInstance(&ci, nullptr, &inst);
+              if (r) { LOG("vkCreateInstance failed: %d", r); return; }
+          #define FN(n) auto n = (PFN_##n)gipa(inst, #n)
+              FN(vkEnumeratePhysicalDevices); FN(vkGetPhysicalDeviceProperties);
+              FN(vkGetPhysicalDeviceFeatures2); FN(vkEnumerateDeviceExtensionProperties);
+              uint32_t n = 0;
+              r = vkEnumeratePhysicalDevices(inst, &n, nullptr);
+              LOG("Devices: %u (result %d)", n, r);
+              std::vector<VkPhysicalDevice> devs(n);
+              vkEnumeratePhysicalDevices(inst, &n, devs.data());
+              for (auto d : devs) {
+                  VkPhysicalDeviceProperties p{};
+                  vkGetPhysicalDeviceProperties(d, &p);
+                  LOG("%s, Vulkan %u.%u", p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion));
+                  VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+                  VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f12};
+                  vkGetPhysicalDeviceFeatures2(d, &f);
+                  LOG("bufferDeviceAddress %u", f12.bufferDeviceAddress);
+                  LOG("descriptorIndexing %u", f12.descriptorIndexing);
+                  LOG("runtimeDescriptorArray %u", f12.runtimeDescriptorArray);
+                  LOG("shaderSampledImageArrayNonUniformIndexing %u", f12.shaderSampledImageArrayNonUniformIndexing);
+                  LOG("timelineSemaphore %u", f12.timelineSemaphore);
+                  LOG("scalarBlockLayout %u", f12.scalarBlockLayout);
+                  LOG("shaderInt64 %u", f.features.shaderInt64);
+                  LOG("multiDrawIndirect %u", f.features.multiDrawIndirect);
+                  uint32_t e = 0;
+                  vkEnumerateDeviceExtensionProperties(d, nullptr, &e, nullptr);
+                  std::vector<VkExtensionProperties> ext(e);
+                  vkEnumerateDeviceExtensionProperties(d, nullptr, &e, ext.data());
+                  for (auto& x : ext) LOG("  %s", x.extensionName);
+              }
+              LOG("Done");
+          }
+
+          struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
+              IFrameworkView CreateView() { return *this; }
+              void Initialize(CoreApplicationView const& v) { v.Activated({ this, &App::OnActivated }); }
+              void OnActivated(CoreApplicationView const&, IActivatedEventArgs const&) { CoreWindow::GetForCurrentThread().Activate(); }
+              void SetWindow(CoreWindow const&) {}
+              void Load(hstring const&) {}
+              void Uninitialize() {}
+              void Run() {
+                  auto dir = Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+                  _wfopen_s(&out, (std::wstring(dir) + L"\\vulkan-report.txt").c_str(), L"w");
+                  if (out) Probe();
+                  CoreWindow::GetForCurrentThread().Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
+              }
+          };
+
+          int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) { CoreApplication::Run(make<App>()); return 0; }
+          '@ | Set-Content probe.cpp
+
+          @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
+            <Identity Name="DozenProbe" Publisher="CN=DozenProbe" Version="1.0.0.0" ProcessorArchitecture="x64"/>
+            <Properties><DisplayName>Dozen Probe</DisplayName><PublisherDisplayName>DozenProbe</PublisherDisplayName><Logo>store.png</Logo></Properties>
+            <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
+            <Resources><Resource Language="en-us"/></Resources>
+            <Applications>
+              <Application Id="App" Executable="probe.exe" EntryPoint="probe.App">
+                <uap:VisualElements DisplayName="Dozen Probe" Description="Vulkan test" BackgroundColor="black" Square150x150Logo="large.png" Square44x44Logo="small.png">
+                  <uap:SplashScreen Image="splash.png"/>
+                </uap:VisualElements>
+              </Application>
+            </Applications>
+          </Package>
+          '@ | Set-Content AppxManifest.xml
+
+      - name: Compile, package and sign
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pkg, out | Out-Null
+          cl /nologo /std:c++17 /EHsc /O2 /MD /Ivk\include probe.cpp /Fe:pkg\probe.exe /link /SUBSYSTEM:WINDOWS /APPCONTAINER WindowsApp.lib
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item dzn\*.dll, AppxManifest.xml pkg
+          Copy-Item "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" pkg
+          Write-Host "Driver depends on:"; dumpbin /dependents pkg\vulkan_dzn.dll
+          Add-Type -AssemblyName System.Drawing
+          foreach ($i in @(@('store',50,50), @('large',150,150), @('small',44,44), @('splash',620,300))) {
+            $b = New-Object System.Drawing.Bitmap($i[1], $i[2])
+            $b.Save("$PWD\pkg\$($i[0]).png"); $b.Dispose()
+          }
+          makeappx pack /d pkg /p out\DozenProbe.msix
+          if ($LASTEXITCODE) { exit 1 }
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=DozenProbe" -CertStoreLocation Cert:\CurrentUser\My
+          $pw = ConvertTo-SecureString "probe" -AsPlainText -Force
+          Export-PfxCertificate -Cert $cert -FilePath probe.pfx -Password $pw | Out-Null
+          Export-Certificate -Cert $cert -FilePath out\DozenProbe.cer | Out-Null
+          signtool sign /fd SHA256 /f probe.pfx /p probe out\DozenProbe.msix
+          if ($LASTEXITCODE) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dozen-probe
+          path: out
