@@ -1,12 +1,12 @@
 name: Build Dozen Probe
-
+ 
 on:
   workflow_dispatch:
-
+ 
 permissions:
   contents: read
   actions: read
-
+ 
 jobs:
   probe:
     runs-on: windows-latest
@@ -15,15 +15,15 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-
+ 
       - name: Get the driver from your earlier run
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download --repo "${{ github.repository }}" --name dozen-uwp --dir dzn
-
+ 
       - name: Get the Vulkan headers
         run: git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers vk
-
+ 
       - name: Write the app
         shell: pwsh
         run: |
@@ -42,10 +42,10 @@ jobs:
           using namespace Windows::ApplicationModel::Core;
           using namespace Windows::ApplicationModel::Activation;
           using namespace Windows::UI::Core;
-
+ 
           static FILE* out;
           #define LOG(...) do { fprintf(out, __VA_ARGS__); fputc('\n', out); fflush(out); } while (0)
-
+ 
           static void Probe() {
               HMODULE dll = LoadPackagedLibrary(L"vulkan_dzn.dll", 0);
               if (!dll) { LOG("Driver load failed, error %lu", GetLastError()); return; }
@@ -90,36 +90,48 @@ jobs:
               }
               LOG("Done");
           }
-
+ 
           struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
               IFrameworkView CreateView() { return *this; }
               void Initialize(CoreApplicationView const& v) {
-                  auto dir = Windows::Storage::ApplicationData::Current().LocalFolder().Path();
-                  _wfopen_s(&out, (std::wstring(dir) + L"\\vulkan-report.txt").c_str(), L"w");
-                  if (!out) return;
-                  LOG("Started");
+                  LOG("Initialize");
                   v.Activated({ this, &App::OnActivated });
               }
               void OnActivated(CoreApplicationView const&, IActivatedEventArgs const&) { CoreWindow::GetForCurrentThread().Activate(); }
-              void SetWindow(CoreWindow const&) {}
-              void Load(hstring const&) {}
+              void SetWindow(CoreWindow const&) { LOG("SetWindow"); }
+              void Load(hstring const&) { LOG("Load"); }
               void Uninitialize() {}
               void Run() {
+                  LOG("Run");
                   auto d = CoreWindow::GetForCurrentThread().Dispatcher();
                   CoreWindow::GetForCurrentThread().Activate();
                   d.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
-                  if (out) { LOG("Window active, loading driver"); Probe(); }
+                  LOG("Window active, loading driver");
+                  Probe();
                   d.ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
               }
           };
-
-          int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) { CoreApplication::Run(make<App>()); return 0; }
+ 
+          int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+              try {
+                  auto dir = Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+                  _wfopen_s(&out, (std::wstring(dir) + L"\\vulkan-report.txt").c_str(), L"w");
+                  if (!out) return 1;
+                  LOG("Started");
+                  CoreApplication::Run(make<App>());
+              } catch (hresult_error const& e) {
+                  if (out) LOG("Error 0x%08X: %s", static_cast<unsigned>(e.code()), to_string(e.message()).c_str());
+              } catch (...) {
+                  if (out) LOG("Unknown error");
+              }
+              return 0;
+          }
           '@ | Set-Content probe.cpp
-
+ 
           @'
           <?xml version="1.0" encoding="utf-8"?>
           <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
-            <Identity Name="DozenProbe" Publisher="CN=DozenProbe" Version="1.0.0.1" ProcessorArchitecture="x64"/>
+            <Identity Name="DozenProbe" Publisher="CN=DozenProbe" Version="1.0.0.2" ProcessorArchitecture="x64"/>
             <Properties><DisplayName>Dozen Probe</DisplayName><PublisherDisplayName>DozenProbe</PublisherDisplayName><Logo>store.png</Logo></Properties>
             <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
             <Resources><Resource Language="en-us"/></Resources>
@@ -132,7 +144,7 @@ jobs:
             </Applications>
           </Package>
           '@ | Set-Content AppxManifest.xml
-
+ 
       - name: Compile, package and sign
         shell: pwsh
         run: |
@@ -155,8 +167,9 @@ jobs:
           Export-Certificate -Cert $cert -FilePath out\DozenProbe.cer | Out-Null
           signtool sign /fd SHA256 /f probe.pfx /p probe out\DozenProbe.msix
           if ($LASTEXITCODE) { exit 1 }
-
+ 
       - uses: actions/upload-artifact@v4
         with:
           name: dozen-probe
           path: out
+ 
