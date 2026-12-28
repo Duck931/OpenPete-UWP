@@ -1,12 +1,12 @@
 name: Build Dozen Probe
- 
+
 on:
   workflow_dispatch:
- 
+
 permissions:
   contents: read
   actions: read
- 
+
 jobs:
   probe:
     runs-on: windows-latest
@@ -15,20 +15,24 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
- 
+
       - name: Get the driver from your earlier run
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download --repo "${{ github.repository }}" --name dozen-uwp --dir dzn
- 
+
       - name: Get the Vulkan headers
         run: git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers vk
- 
+
       - name: Write the app
         shell: pwsh
         run: |
           @'
           #include <windows.h>
+          #include <unknwn.h>
+          #include <d3d12.h>
+          #include <dxgi1_4.h>
+          #include <cstdint>
           #include <cstdio>
           #include <vector>
           #define VK_NO_PROTOTYPES
@@ -42,55 +46,229 @@ jobs:
           using namespace Windows::ApplicationModel::Core;
           using namespace Windows::ApplicationModel::Activation;
           using namespace Windows::UI::Core;
- 
+
           static FILE* out;
           #define LOG(...) do { fprintf(out, __VA_ARGS__); fputc('\n', out); fflush(out); } while (0)
- 
-          static void Probe() {
-              HMODULE dll = LoadPackagedLibrary(L"vulkan_dzn.dll", 0);
-              if (!dll) { LOG("Driver load failed, error %lu", GetLastError()); return; }
-              auto gipa = (PFN_vkGetInstanceProcAddr)GetProcAddress(dll, "vk_icdGetInstanceProcAddr");
-              if (!gipa) { LOG("No ICD entry point"); return; }
-              auto createInstance = (PFN_vkCreateInstance)gipa(nullptr, "vkCreateInstance");
-              VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-              app.apiVersion = VK_API_VERSION_1_2;
-              VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-              ci.pApplicationInfo = &app;
-              VkInstance inst{};
-              VkResult r = createInstance(&ci, nullptr, &inst);
-              if (r) { LOG("vkCreateInstance failed: %d", r); return; }
+
+          const uint32_t kVert[] = {
+          	0x07230203,0x00010000,0x0008000b,0x00000036,0x00000000,0x00020011,0x00000001,0x0006000b,
+          	0x00000001,0x4c534c47,0x6474732e,0x3035342e,0x00000000,0x0003000e,0x00000000,0x00000001,
+          	0x0008000f,0x00000000,0x00000004,0x6e69616d,0x00000000,0x00000022,0x00000026,0x00000031,
+          	0x00030003,0x00000002,0x000001c2,0x00040005,0x00000004,0x6e69616d,0x00000000,0x00030005,
+          	0x0000000c,0x00000070,0x00030005,0x00000017,0x0000006b,0x00060005,0x00000020,0x505f6c67,
+          	0x65567265,0x78657472,0x00000000,0x00060006,0x00000020,0x00000000,0x505f6c67,0x7469736f,
+          	0x006e6f69,0x00070006,0x00000020,0x00000001,0x505f6c67,0x746e696f,0x657a6953,0x00000000,
+          	0x00070006,0x00000020,0x00000002,0x435f6c67,0x4470696c,0x61747369,0x0065636e,0x00070006,
+          	0x00000020,0x00000003,0x435f6c67,0x446c6c75,0x61747369,0x0065636e,0x00030005,0x00000022,
+          	0x00000000,0x00060005,0x00000026,0x565f6c67,0x65747265,0x646e4978,0x00007865,0x00030005,
+          	0x00000031,0x00000063,0x00030047,0x00000020,0x00000002,0x00050048,0x00000020,0x00000000,
+          	0x0000000b,0x00000000,0x00050048,0x00000020,0x00000001,0x0000000b,0x00000001,0x00050048,
+          	0x00000020,0x00000002,0x0000000b,0x00000003,0x00050048,0x00000020,0x00000003,0x0000000b,
+          	0x00000004,0x00040047,0x00000026,0x0000000b,0x0000002a,0x00040047,0x00000031,0x0000001e,
+          	0x00000000,0x00020013,0x00000002,0x00030021,0x00000003,0x00000002,0x00030016,0x00000006,
+          	0x00000020,0x00040017,0x00000007,0x00000006,0x00000002,0x00040015,0x00000008,0x00000020,
+          	0x00000000,0x0004002b,0x00000008,0x00000009,0x00000003,0x0004001c,0x0000000a,0x00000007,
+          	0x00000009,0x00040020,0x0000000b,0x00000007,0x0000000a,0x0004002b,0x00000006,0x0000000d,
+          	0x00000000,0x0004002b,0x00000006,0x0000000e,0xbf19999a,0x0005002c,0x00000007,0x0000000f,
+          	0x0000000d,0x0000000e,0x0004002b,0x00000006,0x00000010,0x3f19999a,0x0005002c,0x00000007,
+          	0x00000011,0x00000010,0x00000010,0x0005002c,0x00000007,0x00000012,0x0000000e,0x00000010,
+          	0x0006002c,0x0000000a,0x00000013,0x0000000f,0x00000011,0x00000012,0x00040017,0x00000014,
+          	0x00000006,0x00000003,0x0004001c,0x00000015,0x00000014,0x00000009,0x00040020,0x00000016,
+          	0x00000007,0x00000015,0x0004002b,0x00000006,0x00000018,0x3f800000,0x0006002c,0x00000014,
+          	0x00000019,0x00000018,0x0000000d,0x0000000d,0x0006002c,0x00000014,0x0000001a,0x0000000d,
+          	0x00000018,0x0000000d,0x0006002c,0x00000014,0x0000001b,0x0000000d,0x0000000d,0x00000018,
+          	0x0006002c,0x00000015,0x0000001c,0x00000019,0x0000001a,0x0000001b,0x00040017,0x0000001d,
+          	0x00000006,0x00000004,0x0004002b,0x00000008,0x0000001e,0x00000001,0x0004001c,0x0000001f,
+          	0x00000006,0x0000001e,0x0006001e,0x00000020,0x0000001d,0x00000006,0x0000001f,0x0000001f,
+          	0x00040020,0x00000021,0x00000003,0x00000020,0x0004003b,0x00000021,0x00000022,0x00000003,
+          	0x00040015,0x00000023,0x00000020,0x00000001,0x0004002b,0x00000023,0x00000024,0x00000000,
+          	0x00040020,0x00000025,0x00000001,0x00000023,0x0004003b,0x00000025,0x00000026,0x00000001,
+          	0x00040020,0x00000028,0x00000007,0x00000007,0x00040020,0x0000002e,0x00000003,0x0000001d,
+          	0x00040020,0x00000030,0x00000003,0x00000014,0x0004003b,0x00000030,0x00000031,0x00000003,
+          	0x00040020,0x00000033,0x00000007,0x00000014,0x00050036,0x00000002,0x00000004,0x00000000,
+          	0x00000003,0x000200f8,0x00000005,0x0004003b,0x0000000b,0x0000000c,0x00000007,0x0004003b,
+          	0x00000016,0x00000017,0x00000007,0x0003003e,0x0000000c,0x00000013,0x0003003e,0x00000017,
+          	0x0000001c,0x0004003d,0x00000023,0x00000027,0x00000026,0x00050041,0x00000028,0x00000029,
+          	0x0000000c,0x00000027,0x0004003d,0x00000007,0x0000002a,0x00000029,0x00050051,0x00000006,
+          	0x0000002b,0x0000002a,0x00000000,0x00050051,0x00000006,0x0000002c,0x0000002a,0x00000001,
+          	0x00070050,0x0000001d,0x0000002d,0x0000002b,0x0000002c,0x0000000d,0x00000018,0x00050041,
+          	0x0000002e,0x0000002f,0x00000022,0x00000024,0x0003003e,0x0000002f,0x0000002d,0x0004003d,
+          	0x00000023,0x00000032,0x00000026,0x00050041,0x00000033,0x00000034,0x00000017,0x00000032,
+          	0x0004003d,0x00000014,0x00000035,0x00000034,0x0003003e,0x00000031,0x00000035,0x000100fd,
+          	0x00010038
+          };
+          const uint32_t kFrag[] = {
+          	0x07230203,0x00010000,0x0008000b,0x00000013,0x00000000,0x00020011,0x00000001,0x0006000b,
+          	0x00000001,0x4c534c47,0x6474732e,0x3035342e,0x00000000,0x0003000e,0x00000000,0x00000001,
+          	0x0007000f,0x00000004,0x00000004,0x6e69616d,0x00000000,0x00000009,0x0000000c,0x00030010,
+          	0x00000004,0x00000007,0x00030003,0x00000002,0x000001c2,0x00040005,0x00000004,0x6e69616d,
+          	0x00000000,0x00030005,0x00000009,0x0000006f,0x00030005,0x0000000c,0x00000063,0x00040047,
+          	0x00000009,0x0000001e,0x00000000,0x00040047,0x0000000c,0x0000001e,0x00000000,0x00020013,
+          	0x00000002,0x00030021,0x00000003,0x00000002,0x00030016,0x00000006,0x00000020,0x00040017,
+          	0x00000007,0x00000006,0x00000004,0x00040020,0x00000008,0x00000003,0x00000007,0x0004003b,
+          	0x00000008,0x00000009,0x00000003,0x00040017,0x0000000a,0x00000006,0x00000003,0x00040020,
+          	0x0000000b,0x00000001,0x0000000a,0x0004003b,0x0000000b,0x0000000c,0x00000001,0x0004002b,
+          	0x00000006,0x0000000e,0x3f800000,0x00050036,0x00000002,0x00000004,0x00000000,0x00000003,
+          	0x000200f8,0x00000005,0x0004003d,0x0000000a,0x0000000d,0x0000000c,0x00050051,0x00000006,
+          	0x0000000f,0x0000000d,0x00000000,0x00050051,0x00000006,0x00000010,0x0000000d,0x00000001,
+          	0x00050051,0x00000006,0x00000011,0x0000000d,0x00000002,0x00070050,0x00000007,0x00000012,
+          	0x0000000f,0x00000010,0x00000011,0x0000000e,0x0003003e,0x00000009,0x00000012,0x000100fd,
+          	0x00010038
+          };
+
+          #define W 1280
+          #define H 720
+          #define CHECK(x) do { VkResult r_ = (x); if (r_) { LOG("Vulkan error %d at %s", r_, #x); return false; } } while (0)
           #define FN(n) auto n = (PFN_##n)gipa(inst, #n)
-              FN(vkEnumeratePhysicalDevices); FN(vkGetPhysicalDeviceProperties);
-              FN(vkGetPhysicalDeviceFeatures2); FN(vkEnumerateDeviceExtensionProperties);
-              uint32_t n = 0;
-              r = vkEnumeratePhysicalDevices(inst, &n, nullptr);
-              LOG("Devices: %u (result %d)", n, r);
-              std::vector<VkPhysicalDevice> devs(n);
-              vkEnumeratePhysicalDevices(inst, &n, devs.data());
-              for (auto d : devs) {
-                  VkPhysicalDeviceProperties p{};
-                  vkGetPhysicalDeviceProperties(d, &p);
-                  LOG("%s, Vulkan %u.%u", p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion));
-                  VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-                  VkPhysicalDeviceFeatures2 f{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f12};
-                  vkGetPhysicalDeviceFeatures2(d, &f);
-                  LOG("bufferDeviceAddress %u", f12.bufferDeviceAddress);
-                  LOG("descriptorIndexing %u", f12.descriptorIndexing);
-                  LOG("runtimeDescriptorArray %u", f12.runtimeDescriptorArray);
-                  LOG("shaderSampledImageArrayNonUniformIndexing %u", f12.shaderSampledImageArrayNonUniformIndexing);
-                  LOG("timelineSemaphore %u", f12.timelineSemaphore);
-                  LOG("scalarBlockLayout %u", f12.scalarBlockLayout);
-                  LOG("shaderInt64 %u", f.features.shaderInt64);
-                  LOG("multiDrawIndirect %u", f.features.multiDrawIndirect);
-                  uint32_t e = 0;
-                  vkEnumerateDeviceExtensionProperties(d, nullptr, &e, nullptr);
-                  std::vector<VkExtensionProperties> ext(e);
-                  vkEnumerateDeviceExtensionProperties(d, nullptr, &e, ext.data());
-                  for (auto& x : ext) LOG("  %s", x.extensionName);
+          static VkDevice dev; static VkQueue queue; static VkCommandBuffer cmd; static void* pixels;
+          static PFN_vkQueueSubmit submit; static PFN_vkQueueWaitIdle waitIdle;
+
+          static bool InitTriangle(PFN_vkGetInstanceProcAddr gipa) {
+              auto createInstance = (PFN_vkCreateInstance)gipa(nullptr, "vkCreateInstance");
+              VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO}; app.apiVersion = VK_API_VERSION_1_2;
+              VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; ici.pApplicationInfo = &app;
+              VkInstance inst{}; CHECK(createInstance(&ici, nullptr, &inst));
+              FN(vkEnumeratePhysicalDevices); FN(vkGetPhysicalDeviceMemoryProperties); FN(vkCreateDevice); FN(vkGetDeviceQueue);
+              FN(vkCreateImage); FN(vkGetImageMemoryRequirements); FN(vkAllocateMemory); FN(vkBindImageMemory); FN(vkCreateImageView);
+              FN(vkCreateRenderPass); FN(vkCreateFramebuffer); FN(vkCreateShaderModule); FN(vkCreatePipelineLayout); FN(vkCreateGraphicsPipelines);
+              FN(vkCreateBuffer); FN(vkGetBufferMemoryRequirements); FN(vkBindBufferMemory); FN(vkMapMemory);
+              FN(vkCreateCommandPool); FN(vkAllocateCommandBuffers); FN(vkBeginCommandBuffer); FN(vkEndCommandBuffer);
+              FN(vkCmdBeginRenderPass); FN(vkCmdBindPipeline); FN(vkCmdDraw); FN(vkCmdEndRenderPass); FN(vkCmdCopyImageToBuffer);
+              submit = (PFN_vkQueueSubmit)gipa(inst, "vkQueueSubmit"); waitIdle = (PFN_vkQueueWaitIdle)gipa(inst, "vkQueueWaitIdle");
+
+              uint32_t n = 1; VkPhysicalDevice pd{}; vkEnumeratePhysicalDevices(inst, &n, &pd);   // first device = real GPU
+              if (!pd) { LOG("No device"); return false; }
+              float prio = 1;
+              VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; q.queueCount = 1; q.pQueuePriorities = &prio;
+              VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &q;
+              CHECK(vkCreateDevice(pd, &dci, nullptr, &dev)); vkGetDeviceQueue(dev, 0, 0, &queue); LOG("Device created");
+              VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(pd, &mp);
+              auto alloc = [&](VkMemoryRequirements req, VkMemoryPropertyFlags want, VkDeviceMemory* m) {
+                  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; ai.allocationSize = req.size;
+                  for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+                      if ((req.memoryTypeBits >> i & 1) && (mp.memoryTypes[i].propertyFlags & want) == want) { ai.memoryTypeIndex = i; break; }
+                  return vkAllocateMemory(dev, &ai, nullptr, m);
+              };
+              VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+              im.imageType = VK_IMAGE_TYPE_2D; im.format = VK_FORMAT_R8G8B8A8_UNORM; im.extent = {W, H, 1};
+              im.mipLevels = im.arrayLayers = 1; im.samples = VK_SAMPLE_COUNT_1_BIT;
+              im.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+              VkImage img{}; CHECK(vkCreateImage(dev, &im, nullptr, &img));
+              VkMemoryRequirements req; VkDeviceMemory im_mem, buf_mem;
+              vkGetImageMemoryRequirements(dev, img, &req); CHECK(alloc(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &im_mem));
+              CHECK(vkBindImageMemory(dev, img, im_mem, 0));
+              VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+              vi.image = img; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = im.format; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+              VkImageView view{}; CHECK(vkCreateImageView(dev, &vi, nullptr, &view));
+
+              VkAttachmentDescription at{}; at.format = im.format; at.samples = VK_SAMPLE_COUNT_1_BIT;
+              at.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; at.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+              at.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; at.finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+              VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+              VkSubpassDescription sp{}; sp.colorAttachmentCount = 1; sp.pColorAttachments = &ref;
+              VkSubpassDependency dep{0, VK_SUBPASS_EXTERNAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                  VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, 0};
+              VkRenderPassCreateInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+              rp.attachmentCount = 1; rp.pAttachments = &at; rp.subpassCount = 1; rp.pSubpasses = &sp; rp.dependencyCount = 1; rp.pDependencies = &dep;
+              VkRenderPass pass{}; CHECK(vkCreateRenderPass(dev, &rp, nullptr, &pass));
+              VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+              fi.renderPass = pass; fi.attachmentCount = 1; fi.pAttachments = &view; fi.width = W; fi.height = H; fi.layers = 1;
+              VkFramebuffer fb{}; CHECK(vkCreateFramebuffer(dev, &fi, nullptr, &fb));
+
+              VkPipelineShaderStageCreateInfo st[2]{};
+              for (int i = 0; i < 2; i++) {
+                  VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+                  sm.codeSize = i ? sizeof(kFrag) : sizeof(kVert); sm.pCode = i ? kFrag : kVert;
+                  st[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+                  st[i].stage = i ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT; st[i].pName = "main";
+                  CHECK(vkCreateShaderModule(dev, &sm, nullptr, &st[i].module));
               }
-              LOG("Done");
+              VkPipelineVertexInputStateCreateInfo in{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+              VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO}; ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+              VkViewport vp{0, 0, W, H, 0, 1}; VkRect2D sc{{0, 0}, {W, H}};
+              VkPipelineViewportStateCreateInfo vs{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+              vs.viewportCount = 1; vs.pViewports = &vp; vs.scissorCount = 1; vs.pScissors = &sc;
+              VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO}; rs.lineWidth = 1;
+              VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO}; ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+              VkPipelineColorBlendAttachmentState ba{}; ba.colorWriteMask = 0xF;
+              VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO}; cb.attachmentCount = 1; cb.pAttachments = &ba;
+              VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+              VkGraphicsPipelineCreateInfo gp{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+              CHECK(vkCreatePipelineLayout(dev, &pl, nullptr, &gp.layout));
+              gp.stageCount = 2; gp.pStages = st; gp.pVertexInputState = &in; gp.pInputAssemblyState = &ia; gp.pViewportState = &vs;
+              gp.pRasterizationState = &rs; gp.pMultisampleState = &ms; gp.pColorBlendState = &cb; gp.renderPass = pass;
+              VkPipeline pipe{}; CHECK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gp, nullptr, &pipe)); LOG("Pipeline created");
+
+              VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; bi.size = W * H * 4; bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+              VkBuffer buf{}; CHECK(vkCreateBuffer(dev, &bi, nullptr, &buf));
+              vkGetBufferMemoryRequirements(dev, buf, &req);
+              CHECK(alloc(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &buf_mem));
+              CHECK(vkBindBufferMemory(dev, buf, buf_mem, 0)); CHECK(vkMapMemory(dev, buf_mem, 0, VK_WHOLE_SIZE, 0, &pixels));
+              VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; VkCommandPool pool{}; CHECK(vkCreateCommandPool(dev, &cp, nullptr, &pool));
+              VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; ca.commandPool = pool; ca.commandBufferCount = 1;
+              CHECK(vkAllocateCommandBuffers(dev, &ca, &cmd));
+              VkCommandBufferBeginInfo beg{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; CHECK(vkBeginCommandBuffer(cmd, &beg));
+              VkClearValue clear{}; clear.color = {{0.1f, 0.1f, 0.2f, 1}};
+              VkRenderPassBeginInfo rb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO}; rb.renderPass = pass; rb.framebuffer = fb; rb.renderArea = sc; rb.clearValueCount = 1; rb.pClearValues = &clear;
+              vkCmdBeginRenderPass(cmd, &rb, VK_SUBPASS_CONTENTS_INLINE); vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+              vkCmdDraw(cmd, 3, 1, 0, 0); vkCmdEndRenderPass(cmd);
+              VkBufferImageCopy c{}; c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c.imageExtent = im.extent;
+              vkCmdCopyImageToBuffer(cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &c);
+              CHECK(vkEndCommandBuffer(cmd));
+              return true;
           }
- 
+          static bool DrawTriangle() {
+              VkSubmitInfo s{VK_STRUCTURE_TYPE_SUBMIT_INFO}; s.commandBufferCount = 1; s.pCommandBuffers = &cmd;
+              CHECK(submit(queue, 1, &s, VK_NULL_HANDLE)); CHECK(waitIdle(queue)); return true;
+          }
+
+          static bool Present(CoreWindow const& window) {
+              HMODULE dll = LoadPackagedLibrary(L"vulkan_dzn.dll", 0);
+              if (!dll) { LOG("Driver load failed, error %lu", GetLastError()); return false; }
+              if (!InitTriangle((PFN_vkGetInstanceProcAddr)GetProcAddress(dll, "vk_icdGetInstanceProcAddr"))) return false;
+              if (!DrawTriangle()) return false;
+              LOG("Vulkan drew a frame");
+              com_ptr<ID3D12Device> d3d; check_hresult(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(d3d.put())));
+              D3D12_COMMAND_QUEUE_DESC qd{}; com_ptr<ID3D12CommandQueue> q; check_hresult(d3d->CreateCommandQueue(&qd, IID_PPV_ARGS(q.put())));
+              com_ptr<IDXGIFactory4> factory; check_hresult(CreateDXGIFactory2(0, IID_PPV_ARGS(factory.put())));
+              DXGI_SWAP_CHAIN_DESC1 sd{}; sd.Width = W; sd.Height = H; sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1;
+              sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 2; sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+              com_ptr<IDXGISwapChain1> sc1; check_hresult(factory->CreateSwapChainForCoreWindow(q.get(), static_cast<::IUnknown*>(get_abi(window)), &sd, nullptr, sc1.put()));
+              auto sc = sc1.as<IDXGISwapChain3>();
+              D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
+              D3D12_RESOURCE_DESC bd{}; bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; bd.Width = W * H * 4; bd.Height = 1; bd.DepthOrArraySize = 1;
+              bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+              com_ptr<ID3D12Resource> up; check_hresult(d3d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(up.put())));
+              void* mapped{}; check_hresult(up->Map(0, nullptr, &mapped));
+              com_ptr<ID3D12CommandAllocator> al; check_hresult(d3d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(al.put())));
+              com_ptr<ID3D12GraphicsCommandList> list; check_hresult(d3d->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, al.get(), nullptr, IID_PPV_ARGS(list.put())));
+              check_hresult(list->Close());
+              com_ptr<ID3D12Fence> fence; check_hresult(d3d->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(fence.put())));
+              HANDLE ev = CreateEventExW(nullptr, nullptr, 0, EVENT_ALL_ACCESS);
+              auto disp = window.Dispatcher();
+              for (UINT64 frame = 1;; frame++) {
+                  disp.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+                  if (!DrawTriangle()) return false;
+                  memcpy(mapped, pixels, W * H * 4);
+                  com_ptr<ID3D12Resource> back; check_hresult(sc->GetBuffer(sc->GetCurrentBackBufferIndex(), IID_PPV_ARGS(back.put())));
+                  check_hresult(al->Reset()); check_hresult(list->Reset(al.get(), nullptr));
+                  D3D12_RESOURCE_BARRIER br{}; br.Transition = {back.get(), 0, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_DEST};
+                  list->ResourceBarrier(1, &br);
+                  D3D12_TEXTURE_COPY_LOCATION dst{back.get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+                  D3D12_TEXTURE_COPY_LOCATION src{up.get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+                  src.PlacedFootprint.Footprint = {DXGI_FORMAT_R8G8B8A8_UNORM, W, H, 1, W * 4};
+                  list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+                  br.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST; br.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+                  list->ResourceBarrier(1, &br);
+                  check_hresult(list->Close());
+                  ID3D12CommandList* lists[] = {list.get()}; q->ExecuteCommandLists(1, lists);
+                  check_hresult(sc->Present(1, 0));
+                  check_hresult(q->Signal(fence.get(), frame));
+                  if (fence->GetCompletedValue() < frame) { check_hresult(fence->SetEventOnCompletion(frame, ev)); WaitForSingleObjectEx(ev, INFINITE, FALSE); }
+                  if (frame == 1 || frame == 300) LOG("Presented frame %llu", frame);
+              }
+          }
+
           struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
               IFrameworkView CreateView() { return *this; }
               void Initialize(CoreApplicationView const& v) {
@@ -107,14 +285,13 @@ jobs:
                   CoreWindow::GetForCurrentThread().Activate();
                   d.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
                   LOG("Window active, loading driver");
-                  Probe();
+                  if (!Present(CoreWindow::GetForCurrentThread())) LOG("Triangle test failed");
                   d.ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
               }
           };
- 
+
           int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
               try {
-                  init_apartment();
                   auto dir = Windows::Storage::ApplicationData::Current().LocalFolder().Path();
                   _wfopen_s(&out, (std::wstring(dir) + L"\\vulkan-report.txt").c_str(), L"w");
                   if (!out) return 1;
@@ -128,11 +305,11 @@ jobs:
               return 0;
           }
           '@ | Set-Content probe.cpp
- 
+
           @'
           <?xml version="1.0" encoding="utf-8"?>
           <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
-            <Identity Name="DozenProbe" Publisher="CN=DozenProbe" Version="1.0.0.2" ProcessorArchitecture="x64"/>
+            <Identity Name="DozenProbe" Publisher="CN=DozenProbe" Version="1.0.0.3" ProcessorArchitecture="x64"/>
             <Properties><DisplayName>Dozen Probe</DisplayName><PublisherDisplayName>DozenProbe</PublisherDisplayName><Logo>store.png</Logo></Properties>
             <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
             <Resources><Resource Language="en-us"/></Resources>
@@ -145,12 +322,12 @@ jobs:
             </Applications>
           </Package>
           '@ | Set-Content AppxManifest.xml
- 
+
       - name: Compile, package and sign
         shell: pwsh
         run: |
           New-Item -ItemType Directory pkg, out | Out-Null
-          cl /nologo /std:c++20 /EHsc /O2 /MT /Ivk\include probe.cpp /Fe:pkg\probe.exe /link /SUBSYSTEM:WINDOWS /APPCONTAINER WindowsApp.lib
+          cl /nologo /std:c++20 /EHsc /O2 /MT /Ivk\include probe.cpp /Fe:pkg\probe.exe /link /SUBSYSTEM:WINDOWS /APPCONTAINER WindowsApp.lib d3d12.lib dxgi.lib
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item dzn\*.dll, AppxManifest.xml pkg
           Copy-Item "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" pkg
@@ -168,9 +345,8 @@ jobs:
           Export-Certificate -Cert $cert -FilePath out\DozenProbe.cer | Out-Null
           signtool sign /fd SHA256 /f probe.pfx /p probe out\DozenProbe.msix
           if ($LASTEXITCODE) { exit 1 }
- 
+
       - uses: actions/upload-artifact@v4
         with:
           name: dozen-probe
           path: out
- 
