@@ -114,6 +114,7 @@ jobs:
  
           int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
               try {
+                  init_apartment();
                   auto dir = Windows::Storage::ApplicationData::Current().LocalFolder().Path();
                   _wfopen_s(&out, (std::wstring(dir) + L"\\vulkan-report.txt").c_str(), L"w");
                   if (!out) return 1;
