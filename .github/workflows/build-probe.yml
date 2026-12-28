@@ -137,7 +137,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory pkg, out | Out-Null
-          cl /nologo /std:c++17 /EHsc /O2 /MT /Ivk\include probe.cpp /Fe:pkg\probe.exe /link /SUBSYSTEM:WINDOWS /APPCONTAINER WindowsApp.lib
+          cl /nologo /std:c++20 /EHsc /O2 /MT /Ivk\include probe.cpp /Fe:pkg\probe.exe /link /SUBSYSTEM:WINDOWS /APPCONTAINER WindowsApp.lib
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item dzn\*.dll, AppxManifest.xml pkg
           Copy-Item "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" pkg
