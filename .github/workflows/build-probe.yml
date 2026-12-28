@@ -93,16 +93,23 @@ jobs:
 
           struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
               IFrameworkView CreateView() { return *this; }
-              void Initialize(CoreApplicationView const& v) { v.Activated({ this, &App::OnActivated }); }
+              void Initialize(CoreApplicationView const& v) {
+                  auto dir = Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+                  _wfopen_s(&out, (std::wstring(dir) + L"\\vulkan-report.txt").c_str(), L"w");
+                  if (!out) return;
+                  LOG("Started");
+                  v.Activated({ this, &App::OnActivated });
+              }
               void OnActivated(CoreApplicationView const&, IActivatedEventArgs const&) { CoreWindow::GetForCurrentThread().Activate(); }
               void SetWindow(CoreWindow const&) {}
               void Load(hstring const&) {}
               void Uninitialize() {}
               void Run() {
-                  auto dir = Windows::Storage::ApplicationData::Current().LocalFolder().Path();
-                  _wfopen_s(&out, (std::wstring(dir) + L"\\vulkan-report.txt").c_str(), L"w");
-                  if (out) Probe();
-                  CoreWindow::GetForCurrentThread().Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
+                  auto d = CoreWindow::GetForCurrentThread().Dispatcher();
+                  CoreWindow::GetForCurrentThread().Activate();
+                  d.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+                  if (out) { LOG("Window active, loading driver"); Probe(); }
+                  d.ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
               }
           };
 
@@ -112,7 +119,7 @@ jobs:
           @'
           <?xml version="1.0" encoding="utf-8"?>
           <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10">
-            <Identity Name="DozenProbe" Publisher="CN=DozenProbe" Version="1.0.0.0" ProcessorArchitecture="x64"/>
+            <Identity Name="DozenProbe" Publisher="CN=DozenProbe" Version="1.0.0.1" ProcessorArchitecture="x64"/>
             <Properties><DisplayName>Dozen Probe</DisplayName><PublisherDisplayName>DozenProbe</PublisherDisplayName><Logo>store.png</Logo></Properties>
             <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
             <Resources><Resource Language="en-us"/></Resources>
@@ -130,7 +137,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory pkg, out | Out-Null
-          cl /nologo /std:c++20 /EHsc /O2 /MD /Ivk\include probe.cpp /Fe:pkg\probe.exe /link /SUBSYSTEM:WINDOWS /APPCONTAINER WindowsApp.lib
+          cl /nologo /std:c++17 /EHsc /O2 /MT /Ivk\include probe.cpp /Fe:pkg\probe.exe /link /SUBSYSTEM:WINDOWS /APPCONTAINER WindowsApp.lib
           if ($LASTEXITCODE) { exit 1 }
           Copy-Item dzn\*.dll, AppxManifest.xml pkg
           Copy-Item "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll" pkg
